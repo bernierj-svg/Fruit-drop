@@ -174,12 +174,6 @@
       const DROP_COOLDOWN_SEC = 0.42;
       const AIM_SPEED_PX_PER_SEC = 310;
 
-      // Bombe aléatoire (sans son d'explosion, épargne les pastèques)
-      const BOMB_SPAWN_CHANCE = 0.10;
-      const BOMB_RADIUS = 18;
-      const BOMB_BLAST_RADIUS = 115;
-      const BOMB_FUSE_SEC = 1.6;
-
       // Accumulateur à pas fixe pour une physique identique sur 60Hz et iPhone ProMotion 120Hz
       const FIXED_DT = 1 / 120;
       const MAX_FRAME_DT = 0.05;
@@ -296,7 +290,7 @@
       }
 
       /**
-       * Moteur principal de Fruit Drop avec cache de sprites, grille spatiale, sleeping et bombes.
+       * Moteur principal de Fruit Drop avec cache de sprites, grille spatiale et sleeping.
        */
       class FruitDropGame {
         constructor() {
@@ -332,13 +326,10 @@
           this.state = 'playing';
 
           this.fallenFruits = [];
-          this.bombs = [];
-          this.shockwaves = [];
           this.particles = [];
           this.floatingTexts = [];
           this.currentFruit = null;
           this.nextLevel = 0;
-          this.nextIsBomb = false;
           this.aimX = CONTAINER_WIDTH / 2;
           this.cooldownRemaining = 0;
 
@@ -404,6 +395,9 @@
           return MAX_ANGULAR_VEL * factor;
         }
 
+        /**
+         * Réveille un fruit endormi et réinitialise son compteur d'immobilité.
+         */
         wakeFruit(fruit) {
           if (!fruit) return;
           if (fruit.sleeping) {
@@ -412,6 +406,9 @@
           fruit.sleepTimer = 0;
         }
 
+        /**
+         * Réveille tous les fruits (ex. après une fusion pour éviter tout fruit flottant).
+         */
         wakeAllFruits() {
           for (let i = 0; i < this.fallenFruits.length; i++) {
             const f = this.fallenFruits[i];
@@ -456,6 +453,9 @@
           this.bestScoreValueEl.textContent = String(this.bestScore);
         }
 
+        /**
+         * Multiplicateur progressif selon la chaîne de fusions active.
+         */
         getComboMultiplier(count) {
           if (count <= 1) return 1.0;
           if (count === 2) return 1.2;
@@ -497,32 +497,10 @@
           return 4;
         }
 
-        // Vérifie si au moins la moitié de la hauteur utile du bocal est atteinte par un fruit tombé
-        isContainerHalfFull() {
-          const dangerLineY = this.getDangerLineY();
-          const usableHeight = Math.max(1, CONTAINER_HEIGHT - dangerLineY);
-          const halfFillThresholdY = CONTAINER_HEIGHT - usableHeight * 0.5;
-
-          for (let i = 0; i < this.fallenFruits.length; i++) {
-            const f = this.fallenFruits[i];
-            if (f.y - f.radius <= halfFillThresholdY) {
-              return true;
-            }
-          }
-          return false;
-        }
-
-        rollNextEntity() {
-          const canSpawnBomb = this.isContainerHalfFull();
-          this.nextIsBomb = canSpawnBomb && Math.random() < BOMB_SPAWN_CHANCE;
-          this.nextLevel = this.randomSpawnLevel();
-        }
-
         createFruitEntity(level, x, y, isMerged) {
           const spec = FRUIT_LEVELS[level] || FRUIT_LEVELS[0];
           const initialSpin = isMerged ? (Math.random() - 0.5) * 1.1 : 0;
           return {
-            isBomb: false,
             level: spec.level,
             spec,
             radius: spec.radius,
@@ -544,37 +522,13 @@
           };
         }
 
-        createBombEntity(x, y) {
-          return {
-            isBomb: true,
-            radius: BOMB_RADIUS,
-            x,
-            y,
-            vx: 0,
-            vy: 0,
-            angle: 0,
-            omega: 0,
-            scaleX: 1,
-            scaleY: 1,
-            age: 0
-          };
-        }
-
         spawnHeldFruit() {
           if (this.state !== 'playing') return;
-          // Re-vérifie le seuil de remplissage à l'apparition pour éviter toute bombe prématurée
-          if (this.nextIsBomb && !this.isContainerHalfFull()) {
-            this.nextIsBomb = false;
-          }
-          const isBomb = this.nextIsBomb;
           const level = this.nextLevel;
-          this.rollNextEntity();
-
-          const radius = isBomb ? BOMB_RADIUS : (FRUIT_LEVELS[level] || FRUIT_LEVELS[0]).radius;
-          this.aimX = this.clampAimX(this.aimX, radius);
-          this.currentFruit = isBomb
-            ? this.createBombEntity(this.aimX, SPAWN_Y)
-            : this.createFruitEntity(level, this.aimX, SPAWN_Y, false);
+          this.nextLevel = this.randomSpawnLevel();
+          const spec = FRUIT_LEVELS[level];
+          this.aimX = this.clampAimX(this.aimX, spec.radius);
+          this.currentFruit = this.createFruitEntity(level, this.aimX, SPAWN_Y, false);
           this.renderNextPreview();
         }
 
@@ -594,25 +548,20 @@
         dropCurrentFruit() {
           if (this.state !== 'playing' || !this.currentFruit || this.cooldownRemaining > 0) return;
 
-          const item = this.currentFruit;
-          item.x = this.clampAimX(this.aimX, item.radius);
-          item.y = SPAWN_Y;
-          item.vy = 130;
-          item.vx = 0;
-          item.omega = 0;
-          item.age = 0;
+          const fruit = this.currentFruit;
+          fruit.x = this.clampAimX(this.aimX, fruit.radius);
+          fruit.y = SPAWN_Y;
+          fruit.vy = 130;
+          fruit.vx = 0;
+          fruit.omega = 0;
+          fruit.sleeping = false;
+          fruit.sleepTimer = 0;
+          fruit.hasSupport = false;
+          fruit.scaleX = 0.95;
+          fruit.scaleY = 1.05;
+          fruit.age = 0;
 
-          if (item.isBomb) {
-            this.bombs.push(item);
-          } else {
-            item.sleeping = false;
-            item.sleepTimer = 0;
-            item.hasSupport = false;
-            item.scaleX = 0.95;
-            item.scaleY = 1.05;
-            this.fallenFruits.push(item);
-          }
-
+          this.fallenFruits.push(fruit);
           this.currentFruit = null;
           this.cooldownRemaining = DROP_COOLDOWN_SEC;
           this.sound.playDrop();
@@ -640,99 +589,10 @@
           }
         }
 
-        detonateBomb(bomb) {
-          const blastSq = BOMB_BLAST_RADIUS * BOMB_BLAST_RADIUS;
-          const survivors = [];
-          let destroyedCount = 0;
-
-          for (let i = 0; i < this.fallenFruits.length; i++) {
-            const f = this.fallenFruits[i];
-            const isWatermelon = f.level === FRUIT_LEVELS.length - 1;
-            const dx = f.x - bomb.x;
-            const dy = f.y - bomb.y;
-            const distSq = dx * dx + dy * dy;
-
-            if (!isWatermelon && distSq <= blastSq) {
-              destroyedCount++;
-              this.spawnBurstParticles(f.x, f.y, f.spec, false);
-            } else {
-              survivors.push(f);
-            }
-          }
-
-          this.fallenFruits = survivors;
-          this.applyMergeShockwave(bomb.x, bomb.y, BOMB_BLAST_RADIUS * 0.85, null, null);
-          this.wakeAllFruits();
-
-          this.shockwaves.push({
-            x: bomb.x,
-            y: bomb.y,
-            radius: bomb.radius,
-            maxRadius: BOMB_BLAST_RADIUS,
-            life: 0,
-            maxLife: 0.35
-          });
-
-          const bombSpec = { color: '#F97316', light: '#FDE047' };
-          this.spawnBurstParticles(bomb.x, bomb.y, bombSpec, false);
-
-          this.spawnFloatingText(
-            bomb.x,
-            bomb.y - 12,
-            destroyedCount > 0 ? `BOUM ! -${destroyedCount}` : 'BOUM !',
-            '#DC2626'
-          );
-        }
-
-        updateBombs(dt) {
-          if (this.bombs.length === 0) return;
-
-          const remaining = [];
-          for (let i = 0; i < this.bombs.length; i++) {
-            const b = this.bombs[i];
-            b.age += dt;
-            b.vy += GRAVITY_PX_PER_SEC2 * dt;
-            b.x += b.vx * dt;
-            b.y += b.vy * dt;
-
-            const leftWall = b.radius;
-            const rightWall = CONTAINER_WIDTH - b.radius;
-            if (b.x < leftWall) {
-              b.x = leftWall;
-              b.vx = Math.abs(b.vx) * WALL_RESTITUTION;
-            } else if (b.x > rightWall) {
-              b.x = rightWall;
-              b.vx = -Math.abs(b.vx) * WALL_RESTITUTION;
-            }
-
-            let hitFloor = false;
-            const floorY = CONTAINER_HEIGHT - b.radius;
-            if (b.y >= floorY) {
-              b.y = floorY;
-              hitFloor = true;
-            }
-
-            let hitFruit = false;
-            for (let j = 0; j < this.fallenFruits.length; j++) {
-              const f = this.fallenFruits[j];
-              const dx = f.x - b.x;
-              const dy = f.y - b.y;
-              const minDist = b.radius + f.radius;
-              if (dx * dx + dy * dy <= minDist * minDist) {
-                hitFruit = true;
-                break;
-              }
-            }
-
-            if (hitFruit || hitFloor || b.age >= BOMB_FUSE_SEC) {
-              this.detonateBomb(b);
-            } else {
-              remaining.push(b);
-            }
-          }
-          this.bombs = remaining;
-        }
-
+        /**
+         * Construit ou régénère le cache de sprites hors-écran des 10 fruits.
+         * Utilise document.createElement('canvas') pour une compatibilité totale iOS Safari.
+         */
         rebuildFruitSpriteCache(targetScale) {
           const clampedScale = this.clamp(targetScale || 2.0, 1.5, 3.0);
           if (
@@ -770,48 +630,9 @@
           }
         }
 
-        drawBomb(ctx, x, y, radius, timeSec) {
-          ctx.save();
-          ctx.translate(x, y);
-
-          // Mèche
-          ctx.beginPath();
-          ctx.moveTo(radius * 0.35, -radius * 0.85);
-          ctx.quadraticCurveTo(radius * 0.85, -radius * 1.35, radius * 1.05, -radius * 1.05);
-          ctx.strokeStyle = '#78350F';
-          ctx.lineWidth = Math.max(2, radius * 0.16);
-          ctx.lineCap = 'round';
-          ctx.stroke();
-
-          // Étincelle animée
-          const pulse = 0.75 + 0.25 * Math.sin((timeSec || 0) * 28);
-          ctx.beginPath();
-          ctx.arc(radius * 1.05, -radius * 1.05, Math.max(2.5, radius * 0.24 * pulse), 0, Math.PI * 2);
-          ctx.fillStyle = '#FACC15';
-          ctx.fill();
-
-          // Corps sombre
-          const grad = ctx.createRadialGradient(-radius * 0.3, -radius * 0.3, 2, 0, 0, radius);
-          grad.addColorStop(0, '#57534E');
-          grad.addColorStop(0.6, '#1C1917');
-          grad.addColorStop(1, '#09090B');
-          ctx.beginPath();
-          ctx.arc(0, 0, radius, 0, Math.PI * 2);
-          ctx.fillStyle = grad;
-          ctx.fill();
-          ctx.lineWidth = Math.max(1.5, radius * 0.08);
-          ctx.strokeStyle = '#09090B';
-          ctx.stroke();
-
-          // Reflet
-          ctx.beginPath();
-          ctx.arc(-radius * 0.34, -radius * 0.34, radius * 0.18, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-          ctx.fill();
-
-          ctx.restore();
-        }
-
+        /**
+         * Dessin vectoriel d'un fruit complet (dégradé, motifs botaniques, visage mème, reflet).
+         */
         drawFruit(ctx, spec, radius, angle) {
           if (!ctx || !spec || radius <= 0) return;
 
@@ -951,6 +772,7 @@
             ctx.restore();
           }
 
+          // Visages expressifs inspirés des mèmes / images fournies, adaptés à la taille du fruit
           const r = radius;
           const strokeW = Math.max(1.1, r * 0.042);
           ctx.save();
@@ -1266,6 +1088,10 @@
         }
 
         renderNextPreview() {
+          const spec = FRUIT_LEVELS[this.nextLevel] || FRUIT_LEVELS[0];
+          this.nextFruitLabel.textContent = spec.name;
+          this.nextFruitPts.textContent = spec.level === 9 ? '+5120 pts (+500)' : `+${spec.score} pts`;
+
           const dpr = Math.min(window.devicePixelRatio || 1, 3);
           const rect = this.nextCanvas.getBoundingClientRect();
           const cssSize = rect.width > 0 ? Math.round(rect.width) : 68;
@@ -1279,19 +1105,6 @@
           ctx.clearRect(0, 0, this.nextCanvas.width, this.nextCanvas.height);
           ctx.scale(dpr, dpr);
           ctx.translate(cssSize / 2, cssSize / 2 + 2);
-
-          if (this.nextIsBomb) {
-            this.nextFruitLabel.textContent = 'Bombe';
-            this.nextFruitPts.textContent = 'Sauf Pastèque';
-            const previewRadius = Math.min(cssSize * 0.31, BOMB_RADIUS * (cssSize / 92));
-            this.drawBomb(ctx, 0, 2, previewRadius, performance.now() / 1000);
-            ctx.restore();
-            return;
-          }
-
-          const spec = FRUIT_LEVELS[this.nextLevel] || FRUIT_LEVELS[0];
-          this.nextFruitLabel.textContent = spec.name;
-          this.nextFruitPts.textContent = spec.level === 9 ? '+5120 pts (+500)' : `+${spec.score} pts`;
 
           const maxPreviewRadius = cssSize * 0.34;
           const previewRadius = Math.min(maxPreviewRadius, spec.radius * (cssSize / 100));
@@ -1327,6 +1140,7 @@
           return ((clientX - rect.left) / rect.width) * CONTAINER_WIDTH;
         }
 
+        // Visée tactile et souris strictement 1:1 sans accélération non linéaire
         updateAimFromPointer(clientX) {
           if (this.state !== 'playing' || !this.currentFruit) return;
           const rawX = this.clientXToContainerX(clientX);
@@ -1339,8 +1153,6 @@
           this.score = 0;
           this.beatBestThisRun = false;
           this.fallenFruits = [];
-          this.bombs = [];
-          this.shockwaves = [];
           this.particles = [];
           this.floatingTexts = [];
           this.physicsAccumulator = 0;
@@ -1353,7 +1165,7 @@
           this.waitingForGravity = false;
           this.cooldownRemaining = 0;
           this.aimX = CONTAINER_WIDTH / 2;
-          this.rollNextEntity();
+          this.nextLevel = this.randomSpawnLevel();
 
           this.warningBannerEl.textContent = 'Attention ! Limite haute dépassée';
           this.warningBannerEl.classList.add('hidden');
@@ -1454,6 +1266,9 @@
           });
         }
 
+        /**
+         * S'assure que le tableau de marquage de paires `Int32Array` est assez grand.
+         */
         ensurePairStampCapacity(count) {
           if (count <= this.pairStampCapacity) return;
           let nextCap = this.pairStampCapacity;
@@ -1465,6 +1280,9 @@
           this.currentStamp = 1;
         }
 
+        /**
+         * Avance le compteur d'estampille sans allouer ni vider le tableau à chaque passe.
+         */
         nextPairStamp() {
           this.currentStamp += 1;
           if (this.currentStamp >= 2147483640) {
@@ -1474,6 +1292,10 @@
           return this.currentStamp;
         }
 
+        /**
+         * Reconstruit la grille spatiale 5×6 en vidant simplement les seaux pré-alloués.
+         * Chaque fruit est inséré dans toutes les cellules chevauchées par son AABB élargie.
+         */
         rebuildSpatialGrid(margin) {
           const pad = margin || 0;
           for (let b = 0; b < GRID_BUCKET_COUNT; b++) {
@@ -1543,6 +1365,7 @@
             }
           }
 
+          // Simulation à pas fixe avec accumulateur (comportement identique 60 Hz / 120 Hz)
           this.physicsAccumulator = Math.min(
             this.physicsAccumulator + clampedDt,
             FIXED_DT * MAX_STEPS_PER_FRAME
@@ -1552,7 +1375,6 @@
           while (this.physicsAccumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
             this.integrateBodies(FIXED_DT);
             this.solveFruitContacts(FIXED_DT);
-            this.updateBombs(FIXED_DT);
             this.resolveMerges();
             this.updateSleepStates(FIXED_DT);
             this.physicsAccumulator -= FIXED_DT;
@@ -1570,6 +1392,10 @@
           this.checkOverflow(clampedDt);
         }
 
+        /**
+         * Intégration de la gravité, frottements et limites de bocal (parois/plancher)
+         * en ignorant les fruits endormis pour économiser le CPU sur iPhone.
+         */
         integrateBodies(dt) {
           for (let i = 0; i < this.fallenFruits.length; i++) {
             const f = this.fallenFruits[i];
@@ -1625,6 +1451,7 @@
               }
             }
 
+            // Plancher physique constant à CONTAINER_HEIGHT
             const floorY = CONTAINER_HEIGHT - f.radius;
             if (f.y >= floorY - 0.15) {
               f.hasSupport = true;
@@ -1650,6 +1477,10 @@
           }
         }
 
+        /**
+         * Relaxation multi-passes des contacts entre fruits via grille spatiale
+         * avec propagation de réveil stricte et marquage Int32Array sans allocation.
+         */
         solveFruitContacts(_dt) {
           const n = this.fallenFruits.length;
           if (n < 2) return;
@@ -1680,6 +1511,7 @@
                   const a = this.fallenFruits[i];
                   const b = this.fallenFruits[j];
 
+                  // Ignorer les tests de collision entre deux fruits endormis
                   if (a.sleeping && b.sleeping) continue;
 
                   const dx = b.x - a.x;
@@ -1699,9 +1531,11 @@
                     const velAlongNormal = rvx * nx + rvy * ny;
                     const impactSpeed = velAlongNormal < 0 ? -velAlongNormal : 0;
 
+                    // Détection de support vertical pour l'endormissement
                     if (ny > 0.35 && !a.sleeping) a.hasSupport = true;
                     if (ny < -0.35 && !b.sleeping) b.hasSupport = true;
 
+                    // Réveil immédiat si un fruit éveillé touche un fruit endormi avec choc/chevauchement
                     if (rawOverlap > 0.15 || impactSpeed > 12) {
                       if (a.sleeping && !b.sleeping) this.wakeFruit(a);
                       else if (b.sleeping && !a.sleeping) this.wakeFruit(b);
@@ -1722,6 +1556,7 @@
                       b.x += nx * corrB;
                       b.y += ny * corrB;
 
+                      // Garder les fruits strictement dans les parois/plancher pendant la relaxation
                       if (a.x < a.radius) a.x = a.radius;
                       else if (a.x > CONTAINER_WIDTH - a.radius) a.x = CONTAINER_WIDTH - a.radius;
                       if (a.y > CONTAINER_HEIGHT - a.radius) {
@@ -1792,6 +1627,9 @@
           }
         }
 
+        /**
+         * Met en sommeil les fruits supportés et parfaitement immobiles afin de réduire le coût CPU.
+         */
         updateSleepStates(dt) {
           const maxSpeedSq = SLEEP_SPEED_PX_PER_SEC * SLEEP_SPEED_PX_PER_SEC;
           for (let i = 0; i < this.fallenFruits.length; i++) {
@@ -1823,6 +1661,9 @@
           }
         }
 
+        /**
+         * Onde de choc de fusion adoucie et réveillant immédiatement les fruits voisins.
+         */
         applyMergeShockwave(centerX, centerY, radius, excludeA, excludeB) {
           const blastRadius = radius * 1.45;
           const dangerLineY = this.getDangerLineY();
@@ -1848,6 +1689,10 @@
           }
         }
 
+        /**
+         * Détecte et résout les fusions via la grille spatiale et réveille tous les fruits
+         * lors d'une fusion pour garantir qu'aucune pile ne reste figée en l'air.
+         */
         resolveMerges() {
           const n = this.fallenFruits.length;
           if (n < 2) return;
@@ -1893,6 +1738,7 @@
                   toRemove.add(i);
                   toRemove.add(j);
 
+                  // Chaîne de fusions (Combo)
                   if (this.comboTimer > 0) {
                     this.comboCount += 1;
                   } else {
@@ -1949,10 +1795,14 @@
 
           if (toRemove.size > 0) {
             this.fallenFruits = this.fallenFruits.filter((_, idx) => !toRemove.has(idx)).concat(newFruits);
+            // Réveiller tous les fruits après une fusion pour que la gravité tasse immédiatement la pile
             this.wakeAllFruits();
           }
         }
 
+        /**
+         * Détecte si deux fruits de même niveau sont assez proches pour fusionner via la grille spatiale.
+         */
         hasPendingMerge() {
           const n = this.fallenFruits.length;
           if (n < 2) return false;
@@ -1993,8 +1843,10 @@
           return false;
         }
 
+        /**
+         * Un fruit endormi compte immédiatement comme stabilisé si aucune fusion n'est en attente.
+         */
         areAllFruitsSettled() {
-          if (this.bombs.length > 0) return false;
           if (this.hasPendingMerge()) return false;
           const maxSpeedSq = SETTLE_SPEED_PX_PER_SEC * SETTLE_SPEED_PX_PER_SEC;
           for (let i = 0; i < this.fallenFruits.length; i++) {
@@ -2080,17 +1932,6 @@
         }
 
         updateEffects(dt) {
-          for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-            const sw = this.shockwaves[i];
-            sw.life += dt;
-            if (sw.life >= sw.maxLife) {
-              this.shockwaves.splice(i, 1);
-              continue;
-            }
-            const t = sw.life / sw.maxLife;
-            sw.radius = sw.maxRadius * (1 - Math.pow(1 - t, 3));
-          }
-
           for (let i = this.particles.length - 1; i >= 0; i--) {
             const p = this.particles[i];
             p.life += dt;
@@ -2116,6 +1957,9 @@
           }
         }
 
+        /**
+         * Dessine un fruit depuis son sprite hors-écran en cache (fallback vectoriel si absent).
+         */
         drawCachedFruit(ctx, fruit) {
           const sprite = this.fruitSpriteCache[fruit.level];
           ctx.save();
@@ -2140,7 +1984,6 @@
           const ctx = this.ctx;
           if (!ctx || !this.canvas.width || !this.canvas.height) return;
 
-          const nowSec = performance.now() / 1000;
           const scaleX = this.canvas.width / CONTAINER_WIDTH;
           const scaleY = this.canvas.height / CONTAINER_HEIGHT;
           const dangerLineY = this.getDangerLineY();
@@ -2159,7 +2002,7 @@
           ctx.setLineDash([7, 6]);
           ctx.lineWidth = this.isOverflowWarning ? 2.5 : 1.75;
           ctx.strokeStyle = this.isOverflowWarning
-            ? `rgba(220, 38, 38, ${0.55 + 0.45 * Math.sin(nowSec * 15)})`
+            ? `rgba(220, 38, 38, ${0.55 + 0.45 * Math.sin(performance.now() * 0.015)})`
             : 'rgba(217, 119, 6, 0.42)';
           ctx.beginPath();
           ctx.moveTo(8, dangerLineY);
@@ -2186,32 +2029,11 @@
             ctx.stroke();
             ctx.restore();
 
-            if (this.currentFruit.isBomb) {
-              this.drawBomb(ctx, this.currentFruit.x, this.currentFruit.y, this.currentFruit.radius, nowSec);
-            } else {
-              this.drawCachedFruit(ctx, this.currentFruit);
-            }
+            this.drawCachedFruit(ctx, this.currentFruit);
           }
 
           for (let i = 0; i < this.fallenFruits.length; i++) {
             this.drawCachedFruit(ctx, this.fallenFruits[i]);
-          }
-
-          for (let i = 0; i < this.bombs.length; i++) {
-            const b = this.bombs[i];
-            this.drawBomb(ctx, b.x, b.y, b.radius, nowSec);
-          }
-
-          for (let i = 0; i < this.shockwaves.length; i++) {
-            const sw = this.shockwaves[i];
-            const alpha = Math.max(0, 1 - sw.life / sw.maxLife);
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
-            ctx.lineWidth = 5 * alpha + 1;
-            ctx.strokeStyle = `rgba(239, 68, 68, ${alpha * 0.8})`;
-            ctx.stroke();
-            ctx.restore();
           }
 
           for (let i = 0; i < this.particles.length; i++) {
